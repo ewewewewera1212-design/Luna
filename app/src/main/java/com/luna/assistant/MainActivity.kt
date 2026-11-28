@@ -45,6 +45,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var apiKey = ""
     private var setupStarted = false
     private val handler = Handler(Looper.getMainLooper())
+    private val listenRunnable = Runnable { listenNow() }
+    private var recognitionActive = false
+    private val recognitionWatchdog = Runnable {
+        if (recognitionActive && !speaking && !requestInProgress) {
+            status.text = "Finishing your message…"
+            try { recognizer?.stopListening() } catch (_: Exception) { }
+        }
+    }
     private val network = Executors.newSingleThreadExecutor()
     private val history = JSONArray()
 
@@ -177,21 +185,48 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (recognizer != null) return
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { sr ->
             sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { listening = true; status.text = "Listening"; orb.text = "◉" }
+                override fun onReadyForSpeech(params: Bundle?) {
+                    listening = true
+                    recognitionActive = true
+                    status.text = "Listening — speak now"
+                    orb.text = "◉"
+                    handler.removeCallbacks(recognitionWatchdog)
+                    handler.postDelayed(recognitionWatchdog, 25000)
+                }
                 override fun onBeginningOfSpeech() { status.text = "I'm listening…" }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { listening = false; status.text = "Thinking…" }
+                override fun onEndOfSpeech() {
+                    // Wait for the final transcript before allowing another listen cycle.
+                    status.text = "Processing what you said…"
+                }
                 override fun onError(error: Int) {
+                    handler.removeCallbacks(recognitionWatchdog)
+                    recognitionActive = false
                     listening = false
-                    if (!speaking && !requestInProgress) scheduleListen(700)
+                    if (speaking || requestInProgress || isFinishing) return
+                    status.text = when (error) {
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH -> "I didn't catch that — try speaking again"
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech service needs an internet connection"
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is needed"
+                        else -> "Restarting voice listening…"
+                    }
+                    scheduleListen(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1400 else 900)
                 }
                 override fun onResults(results: Bundle?) {
+                    handler.removeCallbacks(recognitionWatchdog)
+                    recognitionActive = false
                     listening = false
-                    val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (words.isNotBlank()) handleUserMessage(words) else scheduleListen(500)
+                    val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                    if (words.isNotBlank()) handleUserMessage(words) else {
+                        status.text = "I didn't catch that — listening again"
+                        scheduleListen(650)
+                    }
                 }
-                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val preview = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!preview.isNullOrBlank()) status.text = "Hearing: " + preview
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
         }
@@ -204,19 +239,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-PH")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         try {
-            status.text = "Listening"
+            status.text = "Listening — speak now"
             recognizer?.startListening(intent)
         } catch (_: Exception) {
-            scheduleListen(1200)
+            listening = false
+            recognitionActive = false
+            scheduleListen(1400)
         }
     }
 
     private fun scheduleListen(delay: Long) {
-        handler.postDelayed({ listenNow() }, delay)
+        if (isFinishing || speaking || requestInProgress) return
+        handler.removeCallbacks(listenRunnable)
+        handler.postDelayed(listenRunnable, delay)
     }
 
     private fun handleUserMessage(message: String) {
@@ -393,6 +435,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        recognitionActive = false
         recognizer?.cancel()
         recognizer?.destroy()
         tts.stop()
