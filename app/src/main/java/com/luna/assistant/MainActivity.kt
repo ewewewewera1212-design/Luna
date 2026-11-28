@@ -20,6 +20,9 @@ import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.widget.ImageView
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -47,6 +50,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val handler = Handler(Looper.getMainLooper())
     private val listenRunnable = Runnable { listenNow() }
     private var recognitionActive = false
+    private var partialTranscript = ""
+    private val finalizePartialRunnable = Runnable {
+        if (recognitionActive && partialTranscript.isNotBlank() && !speaking && !requestInProgress) {
+            val recovered = partialTranscript.trim()
+            recognitionActive = false
+            listening = false
+            handler.removeCallbacks(recognitionWatchdog)
+            try { recognizer?.cancel() } catch (_: Exception) { }
+            partialTranscript = ""
+            handleUserMessage(recovered)
+        }
+    }
     private val recognitionWatchdog = Runnable {
         if (recognitionActive && !speaking && !requestInProgress) {
             status.text = "Finishing your message…"
@@ -72,65 +87,103 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun buildInterface() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(28, 38, 28, 26)
-            setBackgroundColor(0xFF070B16.toInt())
+            setPadding(dp(22), dp(22), dp(22), dp(18))
+            setBackgroundColor(0xFF070914.toInt())
         }
-        val title = TextView(this).apply {
-            text = "L U N A"
-            textSize = 28f
-            letterSpacing = 0.24f
-            setTextColor(0xFF8DEBFF.toInt())
-            gravity = Gravity.CENTER
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val brand = TextView(this).apply {
+            text = "LUNA"; textSize = 24f; letterSpacing = .20f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(0xFFF2F4FF.toInt())
         }
-        root.addView(title, matchWrap())
-        val subtitle = TextView(this).apply {
-            text = "PERSONAL INTELLIGENCE"
-            textSize = 10f
-            letterSpacing = 0.22f
-            setTextColor(0xFF7E91AA.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, 7, 0, 28)
+        header.addView(brand, LinearLayout.LayoutParams(0, dp(42), 1f))
+        val live = TextView(this).apply {
+            text = "●  AI ASSISTANT"; textSize = 10f; letterSpacing = .08f
+            setTextColor(0xFF91F5E1.toInt()); background = panel(0xFF142B30.toInt(), 0xFF276A65.toInt(), 40)
+            setPadding(dp(11), dp(9), dp(11), dp(9))
         }
-        root.addView(subtitle, matchWrap())
-        orb = TextView(this).apply {
-            text = "◉"
-            textSize = 82f
-            gravity = Gravity.CENTER
-            setTextColor(0xFF65DDF5.toInt())
-            setPadding(0, 18, 0, 18)
+        header.addView(live); root.addView(header, matchWrap())
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = panel(0xFF11182B.toInt(), 0xFF293653.toInt(), 28)
+            setPadding(dp(18), dp(18), dp(18), dp(18))
         }
-        root.addView(orb, matchWrap())
+        val avatar = ImageView(this).apply { setImageResource(R.drawable.luna_icon); scaleType = ImageView.ScaleType.FIT_CENTER }
+        hero.addView(avatar, LinearLayout.LayoutParams(dp(142), dp(142)))
+        val welcome = TextView(this).apply {
+            text = "Your personal AI"; textSize = 21f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(0xFFF4F6FF.toInt()); gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(4))
+        }
+        hero.addView(welcome, matchWrap())
         status = TextView(this).apply {
-            text = "Initializing…"
-            textSize = 16f
-            setTextColor(0xFFEAF7FF.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, 10, 0, 22)
+            text = "Connecting securely…"; textSize = 13f; setTextColor(0xFF9AAAC6.toInt())
+            gravity = Gravity.CENTER; setPadding(0, dp(5), 0, dp(4))
         }
-        root.addView(status, matchWrap())
-        val line = View(this).apply { setBackgroundColor(0xFF1B2C43.toInt()) }
-        root.addView(line, LinearLayout.LayoutParams(-1, 1))
-        val scroll = ScrollView(this)
+        hero.addView(status, matchWrap())
+        root.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20); bottomMargin = dp(16) })
+
+        val label = TextView(this).apply {
+            text = "QUICK ACTIONS"; textSize = 10f; letterSpacing = .18f
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(0xFF8292B2.toInt())
+            setPadding(dp(2), dp(2), 0, dp(10))
+        }
+        root.addView(label, matchWrap())
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        quickAction(actions, "Camera", "◎") { launch(Intent(MediaStore.ACTION_IMAGE_CAPTURE)) }
+        quickAction(actions, "Photos", "▧") {
+            launch(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, "Choose a photo"))
+        }
+        quickAction(actions, "Web", "⌕") { launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"))) }
+        quickAction(actions, "Settings", "⚙") { launch(Intent(Settings.ACTION_SETTINGS)) }
+        root.addView(actions, LinearLayout.LayoutParams(-1, dp(82)))
+
+        val chatLabel = TextView(this).apply {
+            text = "CONVERSATION"; textSize = 10f; letterSpacing = .18f
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(0xFF8292B2.toInt())
+            setPadding(dp(2), dp(12), 0, dp(8))
+        }
+        root.addView(chatLabel, matchWrap())
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true; background = panel(0xFF0D1322.toInt(), 0xFF202B42.toInt(), 20)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
         conversation = TextView(this).apply {
-            text = "Luna is ready to talk.\n"
-            textSize = 15f
-            setTextColor(0xFFD5E3F2.toInt())
-            setPadding(10, 20, 10, 20)
-            gravity = Gravity.CENTER_VERTICAL
+            text = "Luna is ready. Speak naturally — I'll listen, think, and reply.\n"
+            textSize = 14f; setTextColor(0xFFDCE5F7.toInt())
+            setLineSpacing(dp(3).toFloat(), 1f); setPadding(dp(4), dp(8), dp(4), dp(8))
         }
         scroll.addView(conversation)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(10) })
         val footer = TextView(this).apply {
-            text = "VOICE SESSION  •  AUTOMATIC LISTENING"
-            textSize = 9f
-            letterSpacing = 0.12f
-            setTextColor(0xFF62758F.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, 16, 0, 0)
+            text = "VOICE  •  AI CHAT  •  DEVICE SHORTCUTS"; textSize = 9f
+            letterSpacing = .12f; setTextColor(0xFF61708D.toInt())
+            gravity = Gravity.CENTER; setPadding(0, dp(7), 0, 0)
         }
-        root.addView(footer, matchWrap())
-        setContentView(root)
+        root.addView(footer, matchWrap()); setContentView(root)
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun panel(fill: Int, stroke: Int, radius: Int) = GradientDrawable().apply {
+        setColor(fill); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke)
+    }
+    private fun quickAction(parent: LinearLayout, name: String, glyph: String, action: () -> Unit) {
+        val tile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = panel(0xFF121B2D.toInt(), 0xFF263653.toInt(), 18)
+            isClickable = true; isFocusable = true; setOnClickListener { action() }
+        }
+        val symbol = TextView(this).apply { text = glyph; textSize = 23f; setTextColor(0xFF9BDAFF.toInt()); gravity = Gravity.CENTER }
+        tile.addView(symbol, matchWrap())
+        val caption = TextView(this).apply { text = name; textSize = 10f; setTextColor(0xFFCAD6EB.toInt()); gravity = Gravity.CENTER; setPadding(0, dp(3), 0, 0) }
+        tile.addView(caption, matchWrap())
+        parent.addView(tile, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(7) })
+    }
+    private fun launch(intent: Intent) {
+        try { startActivity(intent) } catch (_: Exception) {
+            Toast.makeText(this, "That feature is unavailable on this phone.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun matchWrap() = LinearLayout.LayoutParams(-1, -2)
@@ -193,18 +246,24 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     handler.removeCallbacks(recognitionWatchdog)
                     handler.postDelayed(recognitionWatchdog, 25000)
                 }
-                override fun onBeginningOfSpeech() { status.text = "I'm listening…" }
+                override fun onBeginningOfSpeech() { partialTranscript = ""; handler.removeCallbacks(finalizePartialRunnable); status.text = "I'm listening…" }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
-                    // Wait for the final transcript before allowing another listen cycle.
                     status.text = "Processing what you said…"
+                    handler.removeCallbacks(finalizePartialRunnable)
+                    handler.postDelayed(finalizePartialRunnable, 2200)
                 }
                 override fun onError(error: Int) {
                     handler.removeCallbacks(recognitionWatchdog)
+                    handler.removeCallbacks(finalizePartialRunnable)
                     recognitionActive = false
                     listening = false
                     if (speaking || requestInProgress || isFinishing) return
+                    if (partialTranscript.isNotBlank()) {
+                        val recovered = partialTranscript.trim(); partialTranscript = ""
+                        handleUserMessage(recovered); return
+                    }
                     status.text = when (error) {
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH -> "I didn't catch that — try speaking again"
                         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech service needs an internet connection"
@@ -215,9 +274,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 override fun onResults(results: Bundle?) {
                     handler.removeCallbacks(recognitionWatchdog)
+                    handler.removeCallbacks(finalizePartialRunnable)
                     recognitionActive = false
                     listening = false
                     val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                    partialTranscript = ""
                     if (words.isNotBlank()) handleUserMessage(words) else {
                         status.text = "I didn't catch that — listening again"
                         scheduleListen(650)
@@ -225,7 +286,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
                     val preview = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!preview.isNullOrBlank()) status.text = "Hearing: " + preview
+                    if (!preview.isNullOrBlank()) { partialTranscript = preview; status.text = "Hearing: " + preview }
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
@@ -240,17 +301,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-PH")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 11200L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 500L)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         try {
             status.text = "Listening — speak now"
+            listening = true; recognitionActive = true; partialTranscript = ""
             recognizer?.startListening(intent)
         } catch (_: Exception) {
             listening = false
             recognitionActive = false
+            handler.removeCallbacks(recognitionWatchdog)
             scheduleListen(1400)
         }
     }
