@@ -5,6 +5,8 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
+        android:icon="@drawable/luna_icon"
+        android:roundIcon="@drawable/luna_icon"
         android:allowBackup="true"
         android:label="Luna"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
