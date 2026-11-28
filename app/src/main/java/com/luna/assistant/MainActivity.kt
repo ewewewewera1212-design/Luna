@@ -437,7 +437,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream.bufferedReader().use { it.readText() }
-            if (code !in 200..299) throw Exception("AI service error ($code). Verify your API key or free-tier quota.")
+            if (code !in 200..299) {
+                val serverMessage = try {
+                    JSONObject(response).optJSONObject("error")?.optString("message").orEmpty()
+                } catch (_: Exception) { "" }
+                val detail = serverMessage.ifBlank { response.take(500) }
+                throw Exception("Gemini error $code: $detail")
+            }
             val json = JSONObject(response)
             val answer = json.getJSONArray("candidates").getJSONObject(0)
                 .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text").trim()
