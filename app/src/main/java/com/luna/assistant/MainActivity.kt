@@ -2,224 +2,327 @@ package com.luna.assistant
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
+import android.view.WindowManager
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var status: TextView
-    private lateinit var transcript: TextView
-    private lateinit var listenButton: Button
+    private lateinit var conversation: TextView
+    private lateinit var orb: TextView
     private lateinit var tts: TextToSpeech
     private var recognizer: SpeechRecognizer? = null
-    private var listening = false
     private var ttsReady = false
+    private var listening = false
+    private var speaking = false
+    private var requestInProgress = false
+    private var apiKey = ""
+    private val handler = Handler(Looper.getMainLooper())
+    private val network = Executors.newSingleThreadExecutor()
+    private val history = JSONArray()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         tts = TextToSpeech(this, this)
+        apiKey = getSharedPreferences("luna_private", MODE_PRIVATE).getString("gemini_key", "") ?: ""
         buildInterface()
-        requestAudioPermission()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+        } else {
+            beginSetup()
+        }
     }
 
     private fun buildInterface() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(28, 40, 28, 28)
-            setBackgroundColor(0xFF080D1B.toInt())
+            setPadding(28, 38, 28, 26)
+            setBackgroundColor(0xFF070B16.toInt())
         }
-
         val title = TextView(this).apply {
             text = "L U N A"
-            textSize = 30f
-            letterSpacing = 0.22f
+            textSize = 28f
+            letterSpacing = 0.24f
             setTextColor(0xFF8DEBFF.toInt())
             gravity = Gravity.CENTER
         }
         root.addView(title, matchWrap())
-
         val subtitle = TextView(this).apply {
-            text = "YOUR PERSONAL AI ASSISTANT"
-            textSize = 11f
-            letterSpacing = 0.16f
-            setTextColor(0xFF9BAEC8.toInt())
+            text = "PERSONAL INTELLIGENCE"
+            textSize = 10f
+            letterSpacing = 0.22f
+            setTextColor(0xFF7E91AA.toInt())
             gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 30)
+            setPadding(0, 7, 0, 28)
         }
         root.addView(subtitle, matchWrap())
-
-        val orb = TextView(this).apply {
+        orb = TextView(this).apply {
             text = "◉"
-            textSize = 88f
+            textSize = 82f
             gravity = Gravity.CENTER
             setTextColor(0xFF65DDF5.toInt())
-            setPadding(0, 16, 0, 16)
+            setPadding(0, 18, 0, 18)
         }
         root.addView(orb, matchWrap())
-
         status = TextView(this).apply {
-            text = "Luna is ready"
-            textSize = 17f
+            text = "Initializing…"
+            textSize = 16f
             setTextColor(0xFFEAF7FF.toInt())
             gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 18)
+            setPadding(0, 10, 0, 22)
         }
         root.addView(status, matchWrap())
-
-        transcript = TextView(this).apply {
-            text = "Tap the microphone and speak to me."
+        val line = View(this).apply { setBackgroundColor(0xFF1B2C43.toInt()) }
+        root.addView(line, LinearLayout.LayoutParams(-1, 1))
+        val scroll = ScrollView(this)
+        conversation = TextView(this).apply {
+            text = "Luna is ready to talk.\n"
             textSize = 15f
-            setTextColor(0xFFB7C7DA.toInt())
-            gravity = Gravity.CENTER
-            setPadding(18, 22, 18, 22)
-            setBackgroundColor(0xFF121D30.toInt())
+            setTextColor(0xFFD5E3F2.toInt())
+            setPadding(10, 20, 10, 20)
+            gravity = Gravity.CENTER_VERTICAL
         }
-        root.addView(transcript, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-
-        listenButton = Button(this).apply {
-            text = "🎙  START LISTENING"
-            textSize = 16f
-            isAllCaps = false
-            setOnClickListener { toggleListening() }
-        }
-        val buttonParams = matchWrap()
-        buttonParams.topMargin = 24
-        root.addView(listenButton, buttonParams)
-
-        val stopButton = Button(this).apply {
-            text = "STOP"
-            isAllCaps = false
-            setOnClickListener {
-                stopListening()
-                status.text = "Luna paused"
-                speak("I'm here when you need me.")
-            }
-        }
-        root.addView(stopButton, matchWrap())
-
+        scroll.addView(conversation)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val footer = TextView(this).apply {
-            text = "Voice features use your phone's speech services."
-            textSize = 11f
-            setTextColor(0xFF71839C.toInt())
+            text = "VOICE SESSION  •  AUTOMATIC LISTENING"
+            textSize = 9f
+            letterSpacing = 0.12f
+            setTextColor(0xFF62758F.toInt())
             gravity = Gravity.CENTER
-            setPadding(0, 18, 0, 0)
+            setPadding(0, 16, 0, 0)
         }
         root.addView(footer, matchWrap())
         setContentView(root)
     }
 
-    private fun matchWrap() = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-    )
+    private fun matchWrap() = LinearLayout.LayoutParams(-1, -2)
 
-    private fun requestAudioPermission() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+    private fun beginSetup() {
+        if (apiKey.isBlank()) {
+            askForApiKey()
+        } else {
+            startAssistant()
         }
     }
 
-    private fun toggleListening() {
-        if (listening) stopListening() else startListening()
-    }
-
-    private fun startListening() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestAudioPermission()
-            return
+    private fun askForApiKey() {
+        val field = EditText(this).apply {
+            hint = "Paste your Gemini API key"
+            singleLine = true
+            inputType =  android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.text = "Speech recognition unavailable"
-            Toast.makeText(this, "Install or enable a speech recognition service.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { sr ->
-                sr.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { status.text = "Listening…" }
-                    override fun onBeginningOfSpeech() { status.text = "I'm listening" }
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() { status.text = "Thinking…" }
-                    override fun onError(error: Int) {
-                        listening = false
-                        listenButton.text = "🎙  START LISTENING"
-                        status.text = "Ready when you are"
-                    }
-                    override fun onResults(results: Bundle?) {
-                        listening = false
-                        listenButton.text = "🎙  START LISTENING"
-                        val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull().orEmpty()
-                        transcript.text = words.ifBlank { "I didn't catch that. Please try again." }
-                        respondTo(words)
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
+        AlertDialog.Builder(this)
+            .setTitle("Connect Luna's AI")
+            .setMessage("Luna needs a Gemini API key to have real conversations. Create a free key at aistudio.google.com, then paste it here. The key is stored only in this app on your phone.")
+            .setView(field)
+            .setCancelable(false)
+            .setPositiveButton("Connect") { _, _ ->
+                val entered = field.text.toString().trim()
+                if (entered.isBlank()) {
+                    Toast.makeText(this, "Please enter your API key.", Toast.LENGTH_LONG).show()
+                    askForApiKey()
+                } else {
+                    apiKey = entered
+                    getSharedPreferences("luna_private", MODE_PRIVATE).edit().putString("gemini_key", apiKey).apply()
+                    startAssistant()
+                }
             }
+            .setNegativeButton("Not now") { _, _ -> status.text = "AI connection required" }
+            .show()
+    }
+
+    private fun startAssistant() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            status.text = "Speech recognition service unavailable"
+            return
         }
+        status.text = "Luna is online • Listening"
+        addLine("Luna", "I'm here. What would you like to talk about?")
+        speak("I'm here. What would you like to talk about?")
+    }
+
+    private fun ensureRecognizer() {
+        if (recognizer != null) return
+        recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { sr ->
+            sr.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) { listening = true; status.text = "Listening"; orb.text = "◉" }
+                override fun onBeginningOfSpeech() { status.text = "I'm listening…" }
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() { listening = false; status.text = "Thinking…" }
+                override fun onError(error: Int) {
+                    listening = false
+                    if (!speaking && !requestInProgress) scheduleListen(700)
+                }
+                override fun onResults(results: Bundle?) {
+                    listening = false
+                    val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    if (words.isNotBlank()) handleUserMessage(words) else scheduleListen(500)
+                }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+        }
+    }
+
+    private fun listenNow() {
+        if (isFinishing || speaking || requestInProgress || listening) return
+        if (apiKey.isBlank()) return
+        ensureRecognizer()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-PH")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
-        listening = true
-        listenButton.text = "LISTENING…"
-        recognizer?.startListening(intent)
+        try {
+            status.text = "Listening"
+            recognizer?.startListening(intent)
+        } catch (_: Exception) {
+            scheduleListen(1200)
+        }
     }
 
-    private fun stopListening() {
-        listening = false
-        recognizer?.cancel()
-        listenButton.text = "🎙  START LISTENING"
+    private fun scheduleListen(delay: Long) {
+        handler.postDelayed({ listenNow() }, delay)
     }
 
-    private fun respondTo(command: String) {
-        val input = command.lowercase(Locale.getDefault())
-        val reply = when {
-            "hello" in input || "hi luna" in input -> "Hello. I'm Luna. How can I help?"
-            "time" in input -> "You can check the current time on your phone."
-            "stop" in input || "cancel" in input -> "Okay. Stopping."
-            "who are you" in input -> "I'm Luna, your personal assistant."
-            else -> "I heard you say: $command. Online AI chat is not connected yet."
+    private fun handleUserMessage(message: String) {
+        addLine("You", message)
+        requestInProgress = true
+        status.text = "Luna is thinking…"
+        orb.text = "◎"
+        network.execute {
+            try {
+                val reply = askGemini(message)
+                runOnUiThread {
+                    requestInProgress = false
+                    addLine("Luna", reply)
+                    speak(reply)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    requestInProgress = false
+                    status.text = "Connection problem"
+                    val detail = e.message ?: "Please check your internet and API key."
+                    addLine("Luna", "I couldn't reach my AI service. $detail")
+                    speak("I'm having trouble connecting. Please check your internet connection.")
+                    scheduleListen(3500)
+                }
+            }
         }
-        status.text = "Luna responded"
-        speak(reply)
+    }
+
+    private fun askGemini(message: String): String {
+        history.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", message))))
+        while (history.length() > 16) history.remove(0)
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
+                "You are Luna, a capable, warm, natural female-voiced personal AI assistant inspired by a futuristic JARVIS. Speak conversationally, intelligently and clearly. Keep spoken replies concise unless detail is requested. Remember the conversation context. Never claim to control the phone or perform actions unless an available tool actually did it. The user is in the Philippines; use Philippine context when relevant."))))
+            .put("contents", history)
+            .put("generationConfig", JSONObject().put("temperature", 0.7).put("maxOutputTokens", 700))
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 45000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+        try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream.bufferedReader().use { it.readText() }
+            if (code !in 200..299) throw Exception("AI service error ($code). Verify your API key or free-tier quota.")
+            val json = JSONObject(response)
+            val answer = json.getJSONArray("candidates").getJSONObject(0)
+                .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text").trim()
+            history.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", answer))))
+            while (history.length() > 16) history.remove(0)
+            return answer
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun addLine(who: String, message: String) {
+        conversation.append("$who\n$message\n\n")
     }
 
     private fun speak(message: String) {
-        if (ttsReady) tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "LUNA_REPLY")
+        if (!ttsReady) {
+            scheduleListen(900)
+            return
+        }
+        speaking = true
+        status.text = "Luna is speaking…"
+        orb.text = "◉"
+        tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "LUNA_REPLY")
     }
 
     override fun onInit(statusCode: Int) {
         ttsReady = statusCode == TextToSpeech.SUCCESS
         if (ttsReady) {
-            tts.language = Locale.getDefault()
-            tts.setSpeechRate(0.94f)
+            tts.language = Locale.US
+            tts.setSpeechRate(0.96f)
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    runOnUiThread {
+                        speaking = false
+                        status.text = "Listening"
+                        scheduleListen(650)
+                    }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    runOnUiThread { speaking = false; scheduleListen(900) }
+                }
+            })
         }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) beginSetup()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 100 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) beginSetup()
+        else status.text = "Microphone permission is required"
     }
 
     override fun onDestroy() {
-        stopListening()
+        handler.removeCallbacksAndMessages(null)
+        recognizer?.cancel()
         recognizer?.destroy()
         tts.stop()
         tts.shutdown()
+        network.shutdownNow()
         super.onDestroy()
     }
 }
