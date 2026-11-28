@@ -460,7 +460,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         speaking = true
         status.text = "Luna is speaking…"
-        orb.text = "◉"
         tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "LUNA_REPLY")
     }
 
@@ -468,7 +467,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         ttsReady = statusCode == TextToSpeech.SUCCESS
         if (ttsReady) {
             tts.language = Locale.US
-            tts.setSpeechRate(0.96f)
+            // Prefer an installed feminine English voice when the Android TTS engine exposes one.
+            val availableVoices = tts.voices.orEmpty()
+            val feminineVoice = availableVoices.firstOrNull { voice ->
+                val identity = (voice.name + " " + voice.features.joinToString(" ")).lowercase(Locale.US)
+                voice.locale.language == "en" &&
+                    (identity.contains("female") || identity.contains("woman") ||
+                     identity.contains("samantha") || identity.contains("jenny") ||
+                     identity.contains("aria") || identity.contains("zira") ||
+                     identity.contains("susan"))
+            } ?: availableVoices.firstOrNull { voice ->
+                voice.locale.language == "en" && voice.locale.country == "US" && !voice.isNetworkConnectionRequired
+            }
+            if (feminineVoice != null) tts.voice = feminineVoice
+            tts.setPitch(1.12f)
+            tts.setSpeechRate(0.92f)
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
