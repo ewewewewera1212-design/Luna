@@ -38,7 +38,6 @@ import java.util.concurrent.Executors
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var status: TextView
     private lateinit var conversation: TextView
-    private lateinit var orb: TextView
     private lateinit var tts: TextToSpeech
     private var recognizer: SpeechRecognizer? = null
     private var ttsReady = false
@@ -242,8 +241,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     listening = true
                     recognitionActive = true
                     status.text = "Listening — speak now"
-                    orb.text = "◉"
-                    handler.removeCallbacks(recognitionWatchdog)
+                                handler.removeCallbacks(recognitionWatchdog)
                     handler.postDelayed(recognitionWatchdog, 25000)
                 }
                 override fun onBeginningOfSpeech() { partialTranscript = ""; handler.removeCallbacks(finalizePartialRunnable); status.text = "I'm listening…" }
@@ -329,7 +327,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         addLine("You", message)
         requestInProgress = true
         status.text = "Luna is thinking…"
-        orb.text = "◎"
         network.execute {
             try {
                 val reply = askGemini(message)
