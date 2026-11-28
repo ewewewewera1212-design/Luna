@@ -4,6 +4,10 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
+import android.provider.Settings
+import android.os.BatteryManager
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
@@ -216,6 +220,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun handleUserMessage(message: String) {
+        if (runLocalCommand(message)) return
         addLine("You", message)
         requestInProgress = true
         status.text = "Luna is thinking…"
@@ -239,6 +244,73 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
         }
+    }
+
+    // Local commands work without spending AI quota. Only launch supported Android intents/apps.
+    private fun runLocalCommand(raw: String): Boolean {
+        val command = raw.lowercase(Locale.US).trim()
+        val reply: String
+        try {
+            when {
+                command.contains("open camera") || command == "camera" -> {
+                    startActivity(Intent(MediaStore.ACTION_IMAGE_CAPTURE))
+                    reply = "Opening the camera."
+                }
+                command.contains("open gallery") || command.contains("open photos") || command.contains("show my photos") -> {
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+                    startActivity(Intent.createChooser(intent, "Choose a photo"))
+                    reply = "Opening your photo picker. I can open photos, but I cannot yet search every image in your gallery."
+                }
+                command.contains("open settings") || command == "settings" -> {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                    reply = "Opening Android settings."
+                }
+                command.contains("open browser") || command.contains("open internet") -> {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+                    reply = "Opening your browser."
+                }
+                command.contains("open play store") || command.contains("open google play") -> {
+                    val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.android.chrome"))
+                    try { startActivity(market) } catch (_: Exception) {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store")))
+                    }
+                    reply = "Opening Google Play."
+                }
+                command.contains("open youtube") || command == "youtube" -> {
+                    val launch = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
+                    if (launch != null) startActivity(launch) else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+                    reply = "Opening YouTube."
+                }
+                command.contains("open maps") || command.contains("open google maps") -> {
+                    val launch = packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
+                    if (launch != null) startActivity(launch) else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com")))
+                    reply = "Opening Maps."
+                }
+                command.contains("what time") || command.contains("current time") -> {
+                    reply = "The time is " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(java.util.Date()) + "."
+                }
+                command.contains("what date") || command.contains("today's date") || command == "date" -> {
+                    reply = "Today is " + java.text.SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(java.util.Date()) + "."
+                }
+                command.contains("battery level") || command.contains("battery percentage") || command == "battery" -> {
+                    val battery = getSystemService(BATTERY_SERVICE) as BatteryManager
+                    val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    reply = if (level >= 0) "Your battery is at $level percent." else "I couldn't read the battery level."
+                }
+                command.contains("search my gallery") || command.contains("find a photo") || command.contains("find the picture") -> {
+                    reply = "I can open your photo picker, but image-by-image gallery search is not implemented yet."
+                }
+                else -> return false
+            }
+        } catch (_: Exception) {
+            addLine("Luna", "I couldn't open that on this phone. The app or Android feature may be unavailable.")
+            speak("I couldn't open that on this phone.")
+            return true
+        }
+        addLine("You", raw)
+        addLine("Luna", reply)
+        speak(reply)
+        return true
     }
 
     private fun askGemini(message: String): String {
