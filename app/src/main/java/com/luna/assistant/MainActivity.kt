@@ -39,6 +39,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var speaking = false
     private var requestInProgress = false
     private var apiKey = ""
+    private var setupStarted = false
     private val handler = Handler(Looper.getMainLooper())
     private val network = Executors.newSingleThreadExecutor()
     private val history = JSONArray()
@@ -123,6 +124,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun matchWrap() = LinearLayout.LayoutParams(-1, -2)
 
     private fun beginSetup() {
+        if (setupStarted) return
+        setupStarted = true
         if (apiKey.isBlank()) {
             askForApiKey()
         } else {
@@ -133,7 +136,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun askForApiKey() {
         val field = EditText(this).apply {
             hint = "Paste your Gemini API key"
-            singleLine = true
+            setSingleLine(true)
             inputType =  android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         AlertDialog.Builder(this)
